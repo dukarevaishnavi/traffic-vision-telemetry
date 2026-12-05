@@ -11,7 +11,7 @@ The project uses YOLOv8 for vehicle detection, OpenCV for video processing, Medi
 The system processes traffic video through the following workflow:
 
 1. A traffic video is loaded.
-2. FFmpeg streams the video to MediaMTX using RTSP.
+2. FFmpeg streams the video to MediaMTX using RTSP over TCP.
 3. The Python computer vision pipeline reads the RTSP stream.
 4. YOLOv8 detects vehicles.
 5. The tracking algorithm assigns IDs to detected vehicles.
@@ -19,11 +19,10 @@ The system processes traffic video through the following workflow:
 7. A virtual counting line determines whether a vehicle moves IN or OUT.
 8. Vehicle events are stored in PostgreSQL.
 9. FastAPI retrieves analytics and event information from PostgreSQL.
-10. The React dashboard displays vehicle statistics and recent events.
+10. The React dashboard displays live video stream, vehicle statistics, and recent events.
 
 ### System Architecture
 
-```text
               TRAFFIC VIDEO
                     |
                     v
@@ -55,7 +54,6 @@ The system processes traffic video through the following workflow:
                     v
               React Dashboard
                 Port 5173
-```
 
 ---
 
@@ -79,8 +77,7 @@ The system processes traffic video through the following workflow:
 
 ## 3. Project Folder Structure
 
-```text
-real-time-vehicle-analytics-pipeline/
+traffic-vision-telemetry/
 │
 ├── backend/
 │   ├── main.py
@@ -114,11 +111,11 @@ real-time-vehicle-analytics-pipeline/
 ├── pipeline/
 │   └── vision_pipeline.py
 │
+├── start_clean.ps1
 ├── yolov8n.pt
 ├── check_db.py
 ├── README.md
 └── .gitignore
-```
 
 ---
 
@@ -131,85 +128,37 @@ Install the following software before running the project:
 - Node.js and npm
 - Docker Desktop
 - Git
-- FFmpeg
+- FFmpeg (added to system PATH)
 
 Check the installations:
 
-```powershell
-python --version
-```
-
-```powershell
-node --version
-```
-
-```powershell
-npm --version
-```
-
-```powershell
-docker --version
-```
-
-```powershell
-ffmpeg -version
-```
+    python --version
+    node --version
+    npm --version
+    docker --version
+    ffmpeg -version
 
 ---
 
-## 5. Initial Setup
+## 5. Initial Setup (One-Time)
 
-Open the project folder in VS Code.
+Open a PowerShell terminal in the project root folder (`<project-root>`).
 
-Open a PowerShell terminal in the project root:
+### Step 1: Create & Activate Python Virtual Environment
 
-```powershell
-cd E:\Vaishnavi\real-time-vehicle-analytics-pipeline
-```
-
-### Step 1: Create Python Virtual Environment
-
-```powershell
-python -m venv .venv
-```
-
-Activate it:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
 
 ### Step 2: Install Python Dependencies
 
-```powershell
-python -m pip install --upgrade pip
-```
-
-```powershell
-pip install -r backend\requirements.txt
-```
+    python -m pip install --upgrade pip
+    pip install -r backend\requirements.txt
 
 ### Step 3: Install Frontend Dependencies
 
-Open a terminal:
-
-```powershell
-cd frontend
-```
-
-Install packages:
-
-```powershell
-npm install
-```
-
-Return to the project root when finished:
-
-```powershell
-cd ..
-```
-
-These installation steps normally need to be performed only once, unless dependencies change.
+    cd frontend
+    npm install
+    cd ..
 
 ---
 
@@ -221,9 +170,7 @@ PostgreSQL runs inside Docker.
 
 Run this command only if the database container does not already exist:
 
-```powershell
-docker run --name vehicle-postgres -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=YOUR_DB_PASSWORD -e POSTGRES_DB=vehicle_analytics -p 5432:5432 -v vehicle_pgdata:/var/lib/postgresql/data -d postgres:16
-```
+    docker run --name vehicle-postgres -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=YOUR_DB_PASSWORD -e POSTGRES_DB=vehicle_analytics -p 5432:5432 -v vehicle_pgdata:/var/lib/postgresql/data -d postgres:16
 
 Replace `YOUR_DB_PASSWORD` with your chosen password.
 
@@ -231,279 +178,85 @@ Replace `YOUR_DB_PASSWORD` with your chosen password.
 
 For subsequent runs:
 
-```powershell
-docker start vehicle-postgres
-```
-
-Check whether the container is running:
-
-```powershell
-docker ps
-```
+    docker start vehicle-postgres
+    docker ps
 
 ### Database Table
 
-The pipeline uses the following table:
+Create the `vehicle_events` table if it does not exist:
 
-`vehicle_events`
-
-| Column | Description |
-|---|---|
-| id | Unique event ID |
-| vehicle_id | Tracked vehicle ID |
-| vehicle_type | Vehicle category |
-| color | Detected vehicle color |
-| direction | IN or OUT |
-| timestamp | Event creation time |
-
-The table can be created with:
-
-```powershell
-docker exec -it vehicle-postgres psql -U postgres -d vehicle_analytics -c "CREATE TABLE IF NOT EXISTS vehicle_events (id SERIAL PRIMARY KEY, vehicle_id VARCHAR(100), vehicle_type VARCHAR(50), color VARCHAR(50), direction VARCHAR(10), timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP);"
-```
+    docker exec -it vehicle-postgres psql -U postgres -d vehicle_analytics -c "CREATE TABLE IF NOT EXISTS vehicle_events (id SERIAL PRIMARY KEY, vehicle_id VARCHAR(100), vehicle_type VARCHAR(50), color VARCHAR(50), direction VARCHAR(10), timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP);"
 
 ---
 
 ## 7. Environment Configuration
 
-Create a `.env` file in the project root.
+Create a `.env` file in the project root:
 
-Example:
+    DB_HOST=localhost
+    DB_PORT=5432
+    DB_NAME=vehicle_analytics
+    DB_USER=postgres
+    DB_PASSWORD=YOUR_DB_PASSWORD
+    RTSP_URL=rtsp://localhost:8554/traffic
 
-```env
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=vehicle_analytics
-DB_USER=postgres
-DB_PASSWORD=YOUR_DB_PASSWORD
-
-RTSP_URL=rtsp://localhost:8554/traffic
-```
-
-Use the same database password that you configured when creating the Docker container.
-
-**Important:** Add `.env` to `.gitignore`. Never upload your database password to GitHub.
+> **Important:** Add `.env` to `.gitignore`. Never upload your database password to GitHub.
 
 ---
 
-# 8. HOW TO RUN THE PROJECT
+## 8. How to Run the Project
 
-## Important: Startup Order
+### Option A: Quick One-Command Startup (Recommended)
 
-You need **5 terminals running simultaneously** in VS Code, plus the PostgreSQL Docker container running in the background.
+1. Start the PostgreSQL container:
 
-Start the components in this order:
+    docker start vehicle-postgres
 
-| Order | Terminal | Component | Purpose |
-|---|---|---|---|
-| 1 | Terminal 1 | MediaMTX | Receives RTSP video |
-| 2 | Terminal 2 | FFmpeg | Sends traffic video to MediaMTX |
-| 3 | Terminal 3 | Python Pipeline | Detects and tracks vehicles |
-| 4 | Terminal 4 | FastAPI | Provides backend APIs |
-| 5 | Terminal 5 | React | Displays analytics dashboard |
+2. Run the portable startup script from the project root:
 
-Before starting the five terminals, start PostgreSQL.
+    powershell -ExecutionPolicy Bypass -File .\start_clean.ps1
+
+This starts MediaMTX, FFmpeg, the Python Vision Pipeline, FastAPI Backend, and React Frontend in the background and automatically opens `http://localhost:5173` in your browser. Press `Ctrl + C` in the terminal to stop all services cleanly.
 
 ---
 
-## TERMINAL 0: Start PostgreSQL
+### Option B: Manual Startup (5 Separate Terminals)
 
-Open PowerShell:
+Ensure PostgreSQL is running (`docker start vehicle-postgres`) before starting the terminals.
 
-```powershell
-docker start vehicle-postgres
-```
+#### Terminal 1: Start MediaMTX RTSP Server
 
-Verify:
+    cd <project-root>\mediamtx
+    .\mediamtx.exe
 
-```powershell
-docker ps
-```
+#### Terminal 2: Start FFmpeg Video Streaming
 
-PostgreSQL should be running on:
+    cd <project-root>
+    ffmpeg -re -stream_loop -1 -i "mediamtx\traffic.mp4" -an -vf "scale=960:540,fps=10" -c:v libx264 -preset ultrafast -tune zerolatency -g 10 -f rtsp -rtsp_transport tcp rtsp://localhost:8554/traffic
 
-`localhost:5432`
+#### Terminal 3: Run the Vehicle Detection Pipeline
 
-This command exits after starting the container. PostgreSQL continues running in Docker.
+    cd <project-root>
+    .\.venv\Scripts\Activate.ps1
+    $env:OPENCV_FFMPEG_CAPTURE_OPTIONS = "rtsp_transport;tcp"
+    python pipeline\vision_pipeline.py
 
----
+#### Terminal 4: Start FastAPI Backend
 
-## TERMINAL 1: Start MediaMTX
+    cd <project-root>
+    .\.venv\Scripts\Activate.ps1
+    python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 
-Open the first VS Code terminal.
+#### Terminal 5: Start React Dashboard
 
-Navigate to the MediaMTX folder:
+    cd <project-root>\frontend
+    npm run dev
 
-```powershell
-cd E:\Vaishnavi\real-time-vehicle-analytics-pipeline\mediamtx
-```
-
-Start MediaMTX:
-
-```powershell
-.\mediamtx.exe
-```
-
-MediaMTX starts the streaming server.
-
-Important ports:
-
-| Protocol | Port |
-|---|---|
-| RTSP | 8554 |
-| HLS | 8888 |
-| WebRTC | 8889 |
-
-Expected output includes messages indicating that RTSP and HLS servers have started.
-
-**Keep this terminal open.**
-
-MediaMTX receives the video stream from FFmpeg and makes it available to other applications.
+Open `http://localhost:5173` in your browser.
 
 ---
 
-## TERMINAL 2: Start FFmpeg Video Streaming
-
-Open the second VS Code terminal.
-
-Navigate to the project root:
-
-```powershell
-cd E:\Vaishnavi\real-time-vehicle-analytics-pipeline
-```
-
-Run:
-
-```powershell
-ffmpeg -re -stream_loop -1 -i mediamtx/traffic.mp4 -vf "scale=1280:-2,fps=30" -c:v libx264 -preset veryfast -tune zerolatency -b:v 2500k -maxrate 2500k -bufsize 5000k -g 30 -pix_fmt yuv420p -an -rtsp_transport tcp -f rtsp rtsp://localhost:8554/traffic
-```
-
-### What does this command do?
-
-- `-re`: Reads the video at approximately real-time speed.
-- `-stream_loop -1`: Repeats the video continuously.
-- `-i`: Specifies the input traffic video.
-- `scale=1280:-2`: Resizes the video to 1280 pixels wide while preserving its aspect ratio.
-- `fps=30`: Sets the output frame rate to 30 FPS.
-- `libx264`: Encodes the video using H.264.
-- `veryfast`: Uses a faster encoding preset.
-- `zerolatency`: Reduces streaming delay.
-- `rtsp_transport tcp`: Uses TCP transport.
-- `rtsp://localhost:8554/traffic`: Publishes the stream to MediaMTX.
-
-Your RTSP stream URL is:
-
-```text
-rtsp://localhost:8554/traffic
-```
-
-**Keep this terminal open.**
-
----
-
-## TERMINAL 3: Run the Vehicle Detection Pipeline
-
-Open the third VS Code terminal.
-
-Navigate to the project root:
-
-```powershell
-cd E:\Vaishnavi\real-time-vehicle-analytics-pipeline
-```
-
-Activate the Python environment:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-Run the vision pipeline:
-
-```powershell
-python pipeline\vision_pipeline.py
-```
-
-### What happens here?
-
-The Python pipeline:
-
-1. Connects to the RTSP stream.
-2. Reads traffic video frames.
-3. Uses YOLOv8 to detect vehicles.
-4. Identifies vehicle classes such as:
-   - Car
-   - Motorcycle
-   - Bus
-   - Truck
-5. Tracks vehicles using persistent tracking IDs.
-6. Estimates vehicle colors.
-7. Detects when vehicles cross the virtual counting line.
-8. Determines IN or OUT direction.
-9. Saves vehicle events into PostgreSQL.
-10. Displays the annotated video in an OpenCV window.
-
-### Expected Output
-
-An OpenCV window titled:
-
-`Vehicle Analytics Pipeline`
-
-The video window displays:
-
-- Traffic video
-- Green vehicle bounding boxes
-- Vehicle tracking IDs
-- Vehicle types
-- Yellow counting line
-- IN count
-- OUT count
-
-Example:
-
-```text
-IN: 1    OUT: 3
-```
-
-The terminal may also display database messages:
-
-```text
-[DB SAVED] ID=1 | Type=motorcycle | Color=blue | Dir=IN
-[DB SAVED] ID=2 | Type=car | Color=gray | Dir=OUT
-```
-
-**Keep this terminal and the OpenCV video window running.**
-
----
-
-## TERMINAL 4: Start FastAPI Backend
-
-Open the fourth VS Code terminal.
-
-Navigate to the project root:
-
-```powershell
-cd E:\Vaishnavi\real-time-vehicle-analytics-pipeline
-```
-
-Activate the Python environment:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-Start FastAPI:
-
-```powershell
-uvicorn backend.main:app --reload
-```
-
-The backend starts at:
-
-```text
-http://127.0.0.1:8000
-```
-
-### Available API Endpoints
+## 9. API Endpoints
 
 | Endpoint | Purpose |
 |---|---|
@@ -512,265 +265,44 @@ http://127.0.0.1:8000
 | `/api/events` | Returns recent vehicle events |
 | `/docs` | Opens interactive API documentation |
 
-Test the backend:
+---
 
-```text
-http://127.0.0.1:8000/health
-```
+## 10. Useful Troubleshooting Commands
 
-Expected response:
+- **Check Docker:** `docker ps`
+- **Restart PostgreSQL:** `docker restart vehicle-postgres`
+- **Check Database Records:**
 
-```json
-{
-  "status": "ok",
-  "database": "vehicle_analytics"
-}
-```
+    docker exec -it vehicle-postgres psql -U postgres -d vehicle_analytics -c "SELECT * FROM vehicle_events ORDER BY id DESC LIMIT 10;"
 
-View analytics:
+- **Check RTSP Stream:**
 
-```text
-http://127.0.0.1:8000/api/summary
-```
+    ffmpeg -rtsp_transport tcp -i rtsp://localhost:8554/traffic -t 10 -f null -
 
-View vehicle events:
-
-```text
-http://127.0.0.1:8000/api/events
-```
-
-**Keep this terminal running.**
+- **Check Backend Health:** `http://127.0.0.1:8000/health`
+- **Check Frontend Dashboard:** `http://localhost:5173`
 
 ---
 
-## TERMINAL 5: Start React Dashboard
+## 11. How to Stop the Project
 
-Open the fifth VS Code terminal.
+- **If started with `start_clean.ps1`:** Press `Ctrl + C` in the running PowerShell terminal.
+- **If started manually:** Press `Ctrl + C` in each of the 5 terminals in reverse order (Frontend → Backend → Vision Pipeline → FFmpeg → MediaMTX).
+- **Stop PostgreSQL (optional):**
 
-Navigate to the frontend:
-
-```powershell
-cd E:\Vaishnavi\real-time-vehicle-analytics-pipeline\frontend
-```
-
-Start the development server:
-
-```powershell
-npm run dev
-```
-
-Vite displays a local development URL, usually:
-
-```text
-http://localhost:5173
-```
-
-Open that address in your browser.
-
-### Dashboard Features
-
-The React dashboard displays:
-
-- Total vehicle events
-- Total vehicles IN
-- Total vehicles OUT
-- Vehicle-type statistics
-- Detected vehicle-color statistics
-- Recent vehicle events
-- Event direction filters
-- Vehicle-type filters
-- Vehicle-color filters
-- Automatic refresh and manual refresh
-
-The dashboard retrieves information from FastAPI, which retrieves the data from PostgreSQL.
-
-**Keep this terminal running.**
+    docker stop vehicle-postgres
 
 ---
 
-# 9. How the Complete System Works
+## 12. Hardware and DeepStream Notes
 
-Once all components are running:
+The current local development pipeline uses YOLOv8, OpenCV, and Python. The `deepstream/` folder contains NVIDIA DeepStream configuration and pipeline files, which require a compatible NVIDIA GPU environment to execute.
 
-### Video Ingestion
+--
+## 11. How to Stop the Project
 
-FFmpeg reads `traffic.mp4` and continuously publishes it to MediaMTX.
+Press `Ctrl + C` in the terminal running `.\start_clean.ps1` to stop the background services cleanly.
 
-### Video Streaming
+To stop PostgreSQL (optional):
 
-MediaMTX makes the traffic video available through RTSP.
-
-### Vehicle Detection
-
-The Python pipeline connects to the RTSP URL and uses YOLOv8 to identify vehicles.
-
-### Vehicle Tracking
-
-The tracking functionality assigns persistent IDs to detected vehicles to help prevent repeated counting.
-
-### Color Classification
-
-The pipeline estimates vehicle colors from detected vehicle regions.
-
-### Vehicle Counting
-
-A virtual horizontal line is drawn over the video.
-
-When a tracked vehicle crosses the line, the pipeline determines its direction:
-
-- IN
-- OUT
-
-### Database Storage
-
-The detected vehicle event is saved in PostgreSQL.
-
-### Backend Processing
-
-FastAPI reads database records and provides analytics through REST APIs.
-
-### Dashboard Visualization
-
-React fetches the API data and displays vehicle counts, color statistics, vehicle types, and recent events.
-
----
-
-# 10. Important: Video Window vs Dashboard
-
-The current implementation displays the annotated video using an OpenCV window.
-
-The React dashboard displays analytics and database events.
-
-These are currently separate interfaces.
-
-The dashboard does not yet embed the OpenCV detection window as a live video panel. That requires an additional video-stream publishing and frontend playback integration.
-
-MediaMTX also provides an HLS endpoint that can be used for a browser video player.
-
----
-
-# 11. Useful Troubleshooting Commands
-
-### Check Docker
-
-```powershell
-docker ps
-```
-
-### Restart PostgreSQL
-
-```powershell
-docker restart vehicle-postgres
-```
-
-### Check PostgreSQL Database
-
-```powershell
-docker exec -it vehicle-postgres psql -U postgres -d vehicle_analytics -c "SELECT * FROM vehicle_events ORDER BY id DESC LIMIT 10;"
-```
-
-### Check RTSP Stream
-
-```powershell
-ffmpeg -rtsp_transport tcp -i rtsp://localhost:8554/traffic -t 10 -f null -
-```
-
-### Check Backend
-
-Open:
-
-```text
-http://127.0.0.1:8000/health
-```
-
-### Check Frontend
-
-Open:
-
-```text
-http://localhost:5173
-```
-
-### Common Problems
-
-| Problem | Possible Solution |
-|---|---|
-| Docker is not running | Start Docker Desktop |
-| PostgreSQL connection refused | Run `docker start vehicle-postgres` |
-| RTSP connection failed | Start MediaMTX before FFmpeg |
-| No video in OpenCV | Check whether FFmpeg is publishing the RTSP stream |
-| No vehicle detections | Check YOLO model path and input video |
-| Dashboard shows zero events | Check pipeline logs and PostgreSQL records |
-| Backend does not start | Activate `.venv` and install requirements |
-| Frontend does not start | Run `npm install` inside `frontend` |
-| Port already in use | Stop the other process using that port |
-
----
-
-# 12. How to Stop the Project
-
-Stop the running components in the following order:
-
-1. Stop the React server using `Ctrl + C` in Terminal 5.
-2. Stop FastAPI using `Ctrl + C` in Terminal 4.
-3. Close the OpenCV window and stop the Python pipeline in Terminal 3.
-4. Stop FFmpeg using `Ctrl + C` in Terminal 2.
-5. Stop MediaMTX using `Ctrl + C` in Terminal 1.
-
-To stop PostgreSQL:
-
-```powershell
-docker stop vehicle-postgres
-```
-
----
-
-# 13. Hardware and DeepStream Notes
-
-The current local development pipeline uses YOLOv8, OpenCV, and Python.
-
-The laptop used for local development does not have an NVIDIA GPU, so the standard NVIDIA DeepStream GPU pipeline cannot be executed locally on that hardware.
-
-The `deepstream/` folder contains DeepStream configuration and pipeline files, but their presence does not mean that the DeepStream pipeline has been successfully executed.
-
-For the NVIDIA DeepStream implementation, a compatible NVIDIA GPU environment is required.
-
-The current YOLOv8 pipeline is used for local development and testing of:
-
-- RTSP video ingestion
-- Vehicle detection
-- Vehicle tracking
-- Color estimation
-- IN/OUT counting
-- PostgreSQL event storage
-- FastAPI backend
-- React dashboard
-
----
-
-# 14. Final Startup Checklist
-
-Before demonstrating the project, verify the following:
-
-- [ ] Docker Desktop is running.
-- [ ] PostgreSQL container is running.
-- [ ] MediaMTX is running.
-- [ ] FFmpeg is publishing traffic video.
-- [ ] RTSP stream is accessible.
-- [ ] Python vehicle detection pipeline is running.
-- [ ] OpenCV window displays vehicle detections.
-- [ ] Vehicle IDs and bounding boxes are visible.
-- [ ] IN/OUT counting is working.
-- [ ] Vehicle events are being saved in PostgreSQL.
-- [ ] FastAPI backend is running.
-- [ ] Backend health endpoint returns successful status.
-- [ ] React dashboard is running.
-- [ ] Dashboard displays updated vehicle analytics.
-
----
-
-## Project Summary
-
-This project demonstrates a real-time vehicle analytics workflow using computer vision, video streaming, object tracking, database storage, backend APIs, and frontend visualization.
-
-It combines video ingestion, vehicle detection, tracking, color estimation, directional counting, and event analytics into one integrated application.
+    docker stop vehicle-postgres
