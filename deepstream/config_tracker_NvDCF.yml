@@ -1,0 +1,20 @@
+﻿BaseConfig:
+  minTrackerConfidence: 0.2
+  maxTrackerConfidence: 0.9
+  minDetectorConfidence: 0.35
+
+TargetManagement:
+  preserveStreamers: 1
+  maxTargetsPerStream: 150
+  minIouDiff4NewTarget: 0.4
+  minTrackerAge4Tentative: 3
+  maxShadowTrackingAge: 30
+  probationAge: 3
+
+TrajectoryManagement:
+  useUniqueId: 1
+
+VisualTracker:
+  visualTrackerType: 1
+  useColorNames: 1
+  gpuId: 0

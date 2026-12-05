@@ -1,0 +1,16 @@
+﻿[property]
+gpu-id=0
+net-scale-factor=0.0039215697906911373
+model-color-format=0
+onnx-file=vehicle_color_resnet18.onnx
+model-engine-file=color_b4_gpu0_fp16.engine
+labelfile-path=color_labels.txt
+batch-size=4
+network-mode=2
+num-detected-classes=6
+interval=2
+gie-unique-id=2
+process-mode=2
+network-type=1
+operate-on-gie-id=1
+operate-on-class-ids=2;3;5;7
