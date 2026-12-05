@@ -21,3 +21,8 @@ env/
 frontend/dist/
 frontend/.vite/
 frontend/.vite-temp/
+
+.env
+*.mp4
+*.pt
+pipeline/latest_frame*.jpg
